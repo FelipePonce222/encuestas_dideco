@@ -320,9 +320,16 @@ def buscar_vecino(rut):
 
         if vecino_dict.get('datos_completos'):
             try:
-                vecino_dict['encuesta_detalle'] = json.loads(vecino_dict['datos_completos'])
+                det_json = json.loads(vecino_dict['datos_completos'])
+                vecino_dict['encuesta_detalle'] = det_json
+                _, _, ficha_tec = calcular_ivpm_registro(det_json)
+                vecino_dict['ficha_tecnica'] = ficha_tec
             except Exception:
                 vecino_dict['encuesta_detalle'] = {}
+                vecino_dict['ficha_tecnica'] = {}
+        else:
+            vecino_dict['encuesta_detalle'] = {}
+            vecino_dict['ficha_tecnica'] = {}
 
         return jsonify(vecino_dict), 200
 
@@ -446,7 +453,7 @@ def editar_encuesta(vecino_id):
         if edad is not None:
             detalle_previo['edad'] = edad
 
-        score, nivel, _ = calcular_ivpm_registro(detalle_previo)
+        score, nivel, ficha_tec = calcular_ivpm_registro(detalle_previo)
         datos_json = json.dumps(detalle_previo, ensure_ascii=False)
 
         conn.execute('''
@@ -462,6 +469,7 @@ def editar_encuesta(vecino_id):
 
         vecino_dict = dict(actualizado)
         vecino_dict['encuesta_detalle'] = detalle_previo
+        vecino_dict['ficha_tecnica'] = ficha_tec
 
         return jsonify({
             'message': 'Encuesta actualizada correctamente.',
@@ -639,7 +647,7 @@ def obtener_vecinos_por_riesgo(categoria):
         cursor = conn.cursor()
         cursor.execute(f"""
             SELECT id, rut, nombre, edad, direccion, unidad_vecinal, franja,
-                   hallazgo, ivpm_score, nivel_riesgo, fecha_registro
+                   hallazgo, ivpm_score, nivel_riesgo, fecha_registro, datos_completos
             FROM vecinos
             WHERE nivel_riesgo IN {clausula_in}
             ORDER BY
@@ -655,7 +663,34 @@ def obtener_vecinos_por_riesgo(categoria):
         """)
         filas = cursor.fetchall()
         conn.close()
-        return jsonify([dict(fila) for fila in filas]), 200
+
+        resultado = []
+        for fila in filas:
+            item = dict(fila)
+            datos_str = item.pop('datos_completos', None)
+            convivientes_num = None
+
+            if datos_str:
+                try:
+                    det = json.loads(datos_str)
+                    if isinstance(det, dict):
+                        raw_conv = det.get('convivientes_cantidad')
+                        if raw_conv is None:
+                            for k, v in det.items():
+                                if 'conviviente' in str(k).lower() and v not in (None, ''):
+                                    raw_conv = v
+                                    break
+                        if raw_conv is not None and str(raw_conv).strip() != '':
+                            digitos = ''.join(ch for ch in str(raw_conv) if ch.isdigit())
+                            if digitos:
+                                convivientes_num = int(digitos)
+                except Exception:
+                    pass
+
+            item['convivientes_cantidad'] = convivientes_num
+            resultado.append(item)
+
+        return jsonify(resultado), 200
 
     except Exception as e:
         print(f"❌ Error al obtener vecinos por riesgo ({categoria}): {e}")
@@ -678,11 +713,16 @@ def obtener_vecino_por_id(vecino_id):
         vecino_dict = dict(vecino)
         if vecino_dict.get('datos_completos'):
             try:
-                vecino_dict['encuesta_detalle'] = json.loads(vecino_dict['datos_completos'])
+                det_json = json.loads(vecino_dict['datos_completos'])
+                vecino_dict['encuesta_detalle'] = det_json
+                _, _, ficha_tec = calcular_ivpm_registro(det_json)
+                vecino_dict['ficha_tecnica'] = ficha_tec
             except Exception:
                 vecino_dict['encuesta_detalle'] = {}
+                vecino_dict['ficha_tecnica'] = {}
         else:
             vecino_dict['encuesta_detalle'] = {}
+            vecino_dict['ficha_tecnica'] = {}
 
         return jsonify(vecino_dict), 200
 

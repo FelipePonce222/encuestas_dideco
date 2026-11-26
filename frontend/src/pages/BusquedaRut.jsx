@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/navbar';
 import Footer from '../components/footer';
+import DetalleFichaCompleta from '../components/DetalleFichaCompleta';
 import { apiFetch } from '../api';
 import { descargarFichaPdf } from '../utils/GenerarFichaPDF';
 import './BusquedaRut.css';
@@ -83,7 +84,6 @@ export default function BusquedaRut() {
     return 'No registrado';
   };
 
-  // Helper para leer del JSON datos_completos o encuesta_detalle
   const detalle = vecino?.encuesta_detalle || {};
   const rshTexto = vecino ? formatearRSH(vecino, detalle) : 'No registrado';
 
@@ -110,8 +110,6 @@ export default function BusquedaRut() {
 
       <main className="busqueda-main">
         <div className="busqueda-card">
-
-          {/* Botón superior de regreso al Dashboard */}
           <div style={{ marginBottom: '15px', display: 'flex', justifyContent: 'flex-start' }}>
             <button 
               type="button"
@@ -202,7 +200,7 @@ export default function BusquedaRut() {
                     fontWeight: 'bold'
                   }}
                 >
-                  {mostrarDetalle ? '▲ Ocultar Ficha Completa' : '📋 Ver Ficha Completa (54+ preguntas)'}
+                  {mostrarDetalle ? '▲ Ocultar Ficha Técnica Completa' : '📋 Ver Ficha Técnica Completa (8 Dimensiones)'}
                 </button>
 
                 <button
@@ -222,51 +220,8 @@ export default function BusquedaRut() {
                 </button>
               </div>
 
-              {/* SECCIÓN DESPLEGABLE CON LOS DATOS COMPLETOS DE LA ENCUESTA */}
-              {mostrarDetalle && (
-                <div style={{
-                  marginTop: '20px',
-                  padding: '20px',
-                  backgroundColor: '#f7fafc',
-                  borderRadius: '8px',
-                  border: '1px solid #e2e8f0',
-                  textAlign: 'left'
-                }}>
-                  <h4 style={{ color: '#2b6cb0', marginTop: 0, borderBottom: '1px solid #cbd5e0', paddingBottom: '5px' }}>
-                    🩺 Antecedentes de Salud y Funcionalidad
-                  </h4>
-                  <p><strong>Centro de Salud:</strong> {detalle.salud_centro_nombre || 'No registrado'} ({detalle.salud_centro_comuna || 'N/A'})</p>
-                  <p><strong>Patologías:</strong> {Array.isArray(detalle.patologias) && detalle.patologias.length > 0 ? detalle.patologias.join(', ') : 'Ninguna declarada'} {detalle.patologias_otra ? `(${detalle.patologias_otra})` : ''}</p>
-                  <p><strong>Tratamiento:</strong> {detalle.patologias_tratamiento || 'No informa'}</p>
-                  <p><strong>Discapacidad / Credencial:</strong> {detalle.discapacidad_aplica === 'Sí' ? `${detalle.discapacidad_tipo} - Credencial: ${detalle.discapacidad_credencial}` : 'No presenta'}</p>
-                  <p><strong>Ayuda Técnica:</strong> {detalle.ayuda_tecnica_aplica} {detalle.ayuda_tecnica_detalle ? `(${detalle.ayuda_tecnica_detalle})` : ''}</p>
-
-                  <h4 style={{ color: '#2b6cb0', marginTop: '20px', borderBottom: '1px solid #cbd5e0', paddingBottom: '5px' }}>
-                    🏠 Vivienda y Entorno Habitacional
-                  </h4>
-                  <p><strong>Situación Habitacional:</strong> {detalle.situacion_habitacional || 'No informa'}</p>
-                  <p><strong>Material Predominante:</strong> {detalle.material_predominante || 'No informa'}</p>
-                  <p><strong>Estado General Vivienda:</strong> {detalle.estado_vivienda || 'No informa'}</p>
-                  <p><strong>Revisión Eléctrica:</strong> {detalle.revision_electrica || 'No informa'}</p>
-                  <p><strong>Alimentación (veces al día):</strong> {detalle.alimentacion_frecuencia || 'No informa'}</p>
-
-                  <h4 style={{ color: '#2b6cb0', marginTop: '20px', borderBottom: '1px solid #cbd5e0', paddingBottom: '5px' }}>
-                    🤝 Redes de Apoyo y Cuidados
-                  </h4>
-                  <p><strong>Convivientes en hogar:</strong> {detalle.convivientes_cantidad || '1'} persona(s)</p>
-                  <p><strong>Frecuencia de Visitas:</strong> {detalle.frecuencia_visitas || 'No informa'}</p>
-                  <p><strong>¿Recibe cuidados?:</strong> {detalle.recibe_cuidados} {Array.isArray(detalle.recibe_cuidados_quien) && detalle.recibe_cuidados_quien.length > 0 ? `(${detalle.recibe_cuidados_quien.join(', ')})` : ''}</p>
-                  <p><strong>Organizaciones / Programas:</strong> {detalle.programa_social === 'Sí' ? detalle.programa_social_detalle : 'Ninguno'}</p>
-
-                  <h4 style={{ color: '#2b6cb0', marginTop: '20px', borderBottom: '1px solid #cbd5e0', paddingBottom: '5px' }}>
-                    📝 Observaciones de Campo
-                  </h4>
-                  <p style={{ fontStyle: 'italic', background: '#fff', padding: '10px', borderRadius: '5px', border: '1px solid #edf2f7' }}>
-                    "{detalle.observaciones || vecino.observaciones || 'Sin observaciones registradas.'}"
-                  </p>
-                </div>
-              )}
-
+              {/* FICHA TÉCNICA COMPLETA CON LAS 8 DIMENSIONES Y DERIVACIÓN */}
+              {mostrarDetalle && <DetalleFichaCompleta vecino={vecino} />}
             </div>
           )}
         </div>

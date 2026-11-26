@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/navbar';
 import Footer from '../components/footer';
+import DetalleFichaCompleta from '../components/DetalleFichaCompleta';
 import { apiFetch } from '../api';
 import { descargarFichaPdf } from '../utils/GenerarFichaPDF';
 import { tienePermiso } from '../utils/permisos';
@@ -38,6 +39,8 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
   const [filtroFranja, setFiltroFranja] = useState('TODOS');
   const [filtroNivel, setFiltroNivel] = useState('TODOS');
   const [filtroTerritorio, setFiltroTerritorio] = useState('TODOS');
+  const [filtroConvivientes, setFiltroConvivientes] = useState('TODOS');
+  const [filtroEdad, setFiltroEdad] = useState('TODOS');
   const [busqueda, setBusqueda] = useState('');
 
   // Estado del modal de Ficha Completa + Edición
@@ -57,6 +60,8 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
     setFiltroFranja('TODOS');
     setFiltroNivel('TODOS');
     setFiltroTerritorio('TODOS');
+    setFiltroConvivientes('TODOS');
+    setFiltroEdad('TODOS');
     setBusqueda('');
     setFichaSeleccionada(null);
     setModoEdicion(false);
@@ -108,6 +113,15 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
       if (filtroTerritorio !== 'TODOS' && (v.unidad_vecinal || '').trim() !== filtroTerritorio) {
         return false;
       }
+      if (filtroConvivientes === 'SOLO_1' && Number(v.convivientes_cantidad) !== 1) {
+        return false;
+      }
+      if (filtroEdad === 'MAYOR_75') {
+        const edadNum = Number(v.edad);
+        if (!v.edad || Number.isNaN(edadNum) || edadNum <= 75) {
+          return false;
+        }
+      }
       if (busqueda.trim()) {
         const q = busqueda.toLowerCase().trim();
         const texto = `${v.nombre || ''} ${v.rut || ''} ${v.direccion || ''} ${v.franja || ''}`.toLowerCase();
@@ -115,7 +129,32 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
       }
       return true;
     });
-  }, [vecinosPorFranja, esVistaPrioritarios, filtroNivel, filtroTerritorio, busqueda]);
+  }, [
+    vecinosPorFranja,
+    esVistaPrioritarios,
+    filtroNivel,
+    filtroTerritorio,
+    filtroConvivientes,
+    filtroEdad,
+    busqueda
+  ]);
+
+  const hayFiltrosActivos =
+    filtroFranja !== 'TODOS' ||
+    filtroNivel !== 'TODOS' ||
+    filtroTerritorio !== 'TODOS' ||
+    filtroConvivientes !== 'TODOS' ||
+    filtroEdad !== 'TODOS' ||
+    busqueda.trim() !== '';
+
+  const limpiarFiltros = () => {
+    setFiltroFranja('TODOS');
+    setFiltroNivel('TODOS');
+    setFiltroTerritorio('TODOS');
+    setFiltroConvivientes('TODOS');
+    setFiltroEdad('TODOS');
+    setBusqueda('');
+  };
 
   const totalCriticos = vecinosPorFranja.filter(
     (v) => v.nivel_riesgo === 'Vulnerabilidad Crítica'
@@ -214,7 +253,7 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
       estado_vivienda: det.estado_vivienda || '',
       revision_electrica: det.revision_electrica || '',
       alimentacion_frecuencia: det.alimentacion_frecuencia || '',
-      convivientes_cantidad: det.convivientes_cantidad || '',
+      convivientes_cantidad: det.convivientes_cantidad ?? fichaSeleccionada.convivientes_cantidad ?? '',
       frecuencia_visitas: det.frecuencia_visitas || '',
       recibe_cuidados: det.recibe_cuidados || '',
       programa_social: det.programa_social || '',
@@ -247,12 +286,21 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
       }
 
       const actualizado = data.vecino;
-      setFichaSeleccionada(actualizado);
+      const convActualizado = actualizado?.encuesta_detalle?.convivientes_cantidad;
+      const filaActualizada = {
+        ...actualizado,
+        convivientes_cantidad:
+          convActualizado !== undefined && convActualizado !== ''
+            ? Number(convActualizado)
+            : actualizado.convivientes_cantidad
+      };
+
+      setFichaSeleccionada(filaActualizada);
       setVecinos((prev) =>
-        prev.map((item) => (item.id === actualizado.id ? { ...item, ...actualizado } : item))
+        prev.map((item) => (item.id === filaActualizada.id ? { ...item, ...filaActualizada } : item))
       );
       setModoEdicion(false);
-      setMensajeModal('✅ Cambios guardados y puntaje IVPM actualizado.');
+      setMensajeModal('✅ Cambios guardados y Ficha Técnica IVPM recalculada.');
     } catch (err) {
       setMensajeModal(`❌ ${err.message}`);
     } finally {
@@ -426,6 +474,26 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
+
+            <select
+              value={filtroConvivientes}
+              onChange={(e) => setFiltroConvivientes(e.target.value)}
+              className="prioridad-select"
+              title="Filtrar por cantidad de personas que viven en el hogar"
+            >
+              <option value="TODOS">Convivientes en hogar: Todos</option>
+              <option value="SOLO_1">Convivientes en hogar = 1 (Vive solo/a)</option>
+            </select>
+
+            <select
+              value={filtroEdad}
+              onChange={(e) => setFiltroEdad(e.target.value)}
+              className="prioridad-select"
+              title="Filtrar por rango etario"
+            >
+              <option value="TODOS">Edad: Todas las edades</option>
+              <option value="MAYOR_75">Edad mayor a 75 años (&gt; 75)</option>
+            </select>
           </div>
 
           {/* Tabla */}
@@ -434,10 +502,32 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
 
           {!cargando && !error && (
             <>
-              <p className="prioridad-conteo">
-                Mostrando <strong>{vecinosFiltrados.length}</strong> de {vecinosPorFranja.length} registros
-                {filtroFranja !== 'TODOS' ? ` en ${filtroFranja}` : ''}.
-              </p>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  marginBottom: '12px'
+                }}
+              >
+                <p className="prioridad-conteo" style={{ margin: 0 }}>
+                  Mostrando <strong>{vecinosFiltrados.length}</strong> de {vecinosPorFranja.length} registros
+                  {filtroFranja !== 'TODOS' ? ` en ${filtroFranja}` : ''}.
+                </p>
+
+                {hayFiltrosActivos && (
+                  <button
+                    type="button"
+                    onClick={limpiarFiltros}
+                    className="prioridad-btn-volver"
+                    style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                  >
+                    ✕ Limpiar filtros
+                  </button>
+                )}
+              </div>
 
               <div className="prioridad-tabla-wrapper">
                 <table className="prioridad-tabla">
@@ -448,6 +538,7 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                       <th>Nombre Completo</th>
                       <th>RUT</th>
                       <th>Edad</th>
+                      <th>Hogar</th>
                       <th>Dirección</th>
                       <th>Franja</th>
                       <th>UV / Villa</th>
@@ -457,13 +548,14 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                   <tbody>
                     {vecinosFiltrados.length === 0 ? (
                       <tr>
-                        <td colSpan="9" className="prioridad-sin-resultados">
+                        <td colSpan="10" className="prioridad-sin-resultados">
                           No se encontraron registros con los filtros seleccionados.
                         </td>
                       </tr>
                     ) : (
                       vecinosFiltrados.map((v) => {
                         const badge = obtenerBadgeInfo(v.nivel_riesgo);
+                        const conv = v.convivientes_cantidad;
 
                         return (
                           <tr key={v.id}>
@@ -478,6 +570,27 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                             <td className="td-nombre">{v.nombre}</td>
                             <td className="td-rut">{v.rut}</td>
                             <td>{v.edad ? `${v.edad} años` : '—'}</td>
+                            <td>
+                              {conv === 1 ? (
+                                <span
+                                  style={{
+                                    backgroundColor: '#fefcbf',
+                                    color: '#744210',
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                    fontSize: '12px',
+                                    fontWeight: 'bold',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  1 (Solo/a)
+                                </span>
+                              ) : conv ? (
+                                `${conv} pers.`
+                              ) : (
+                                '—'
+                              )}
+                            </td>
                             <td>{v.direccion || '—'}</td>
                             <td>{v.franja || '—'}</td>
                             <td>{v.unidad_vecinal || '—'}</td>
@@ -516,7 +629,6 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
             className="ficha-modal-card"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Botón superior derecho cerrar */}
             <div className="ficha-modal-top">
               <button
                 type="button"
@@ -547,7 +659,6 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
               </div>
             )}
 
-            {/* Cabecera Nombre + Pill Nivel Riesgo */}
             <div className="ficha-resultado-header">
               <h3>{modoEdicion ? `✏️ Editando: ${fichaSeleccionada.nombre}` : fichaSeleccionada.nombre}</h3>
               <span className={`ficha-badge-nivel ${badgeModal.clase}`}>
@@ -556,7 +667,6 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
             </div>
 
             {modoEdicion ? (
-              /* FORMULARIO DE EDICIÓN DE ENCUESTA */
               <form onSubmit={handleGuardarEdicion} className="ficha-detalle-box">
                 <h4>👤 Identificación y Territorio (Corrección de datos)</h4>
                 <div className="ficha-resultado-grid">
@@ -586,6 +696,16 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                       className="prioridad-input"
                       value={formEdicion.edad}
                       onChange={(e) => handleCampoEdicion('edad', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>Convivientes en hogar</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="prioridad-input"
+                      value={formEdicion.convivientes_cantidad}
+                      onChange={(e) => handleCampoEdicion('convivientes_cantidad', e.target.value)}
                     />
                   </div>
                   <div>
@@ -629,7 +749,7 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                       onChange={(e) => handleCampoEdicion('tramo_rsh', e.target.value)}
                     />
                   </div>
-                  <div>
+                  <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>Estado Visita / Hallazgo</label>
                     <input
                       type="text"
@@ -710,7 +830,6 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
               </form>
             ) : (
               <>
-                {/* Datos principales en 2 columnas */}
                 <div className="ficha-resultado-grid">
                   <div><strong>RUT:</strong> {fichaSeleccionada.rut}</div>
                   <div><strong>Edad:</strong> {fichaSeleccionada.edad ? `${fichaSeleccionada.edad} años` : 'No registrada'}</div>
@@ -726,7 +845,6 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                   </div>
                 </div>
 
-                {/* Caja Azul Puntaje Global IVPM */}
                 <div className="ficha-ivpm-box">
                   <span className="ficha-ivpm-label">Puntaje Global IVPM:</span>
                   <span className="ficha-ivpm-value">
@@ -736,68 +854,12 @@ export default function PrioridadAlta({ categoria = 'prioritarios' }) {
                   </span>
                 </div>
 
-                {/* Detalle completo desplegado por defecto */}
                 {cargandoFicha ? (
-                  <p className="prioridad-estado-msg">Cargando antecedentes completos...</p>
+                  <p className="prioridad-estado-msg">Cargando ficha técnica completa...</p>
                 ) : (
-                  <div className="ficha-detalle-box">
-                    <h4>🩺 Antecedentes de Salud y Funcionalidad</h4>
-                    <p>
-                      <strong>Centro de Salud:</strong>{' '}
-                      {detalle.salud_centro_nombre || 'No registrado'} ({detalle.salud_centro_comuna || 'N/A'})
-                    </p>
-                    <p>
-                      <strong>Patologías:</strong>{' '}
-                      {Array.isArray(detalle.patologias) && detalle.patologias.length > 0
-                        ? detalle.patologias.join(', ')
-                        : 'Ninguna declarada'}{' '}
-                      {detalle.patologias_otra ? `(${detalle.patologias_otra})` : ''}
-                    </p>
-                    <p>
-                      <strong>Tratamiento:</strong> {detalle.patologias_tratamiento || 'No informa'}
-                    </p>
-                    <p>
-                      <strong>Discapacidad / Credencial:</strong>{' '}
-                      {detalle.discapacidad_aplica === 'Sí'
-                        ? `${detalle.discapacidad_tipo} - Credencial: ${detalle.discapacidad_credencial}`
-                        : 'No presenta'}
-                    </p>
-                    <p>
-                      <strong>Ayuda Técnica:</strong>{' '}
-                      {detalle.ayuda_tecnica_aplica || 'No informa'}{' '}
-                      {detalle.ayuda_tecnica_detalle ? `(${detalle.ayuda_tecnica_detalle})` : ''}
-                    </p>
-
-                    <h4>🏠 Vivienda y Entorno Habitacional</h4>
-                    <p><strong>Situación Habitacional:</strong> {detalle.situacion_habitacional || 'No informa'}</p>
-                    <p><strong>Material Predominante:</strong> {detalle.material_predominante || 'No informa'}</p>
-                    <p><strong>Estado General Vivienda:</strong> {detalle.estado_vivienda || 'No informa'}</p>
-                    <p><strong>Revisión Eléctrica:</strong> {detalle.revision_electrica || 'No informa'}</p>
-                    <p><strong>Alimentación (veces al día):</strong> {detalle.alimentacion_frecuencia || 'No informa'}</p>
-
-                    <h4>🤝 Redes de Apoyo y Cuidados</h4>
-                    <p><strong>Convivientes en hogar:</strong> {detalle.convivientes_cantidad || '1'} persona(s)</p>
-                    <p><strong>Frecuencia de Visitas:</strong> {detalle.frecuencia_visitas || 'No informa'}</p>
-                    <p>
-                      <strong>¿Recibe cuidados?:</strong>{' '}
-                      {detalle.recibe_cuidados || 'No informa'}{' '}
-                      {Array.isArray(detalle.recibe_cuidados_quien) && detalle.recibe_cuidados_quien.length > 0
-                        ? `(${detalle.recibe_cuidados_quien.join(', ')})`
-                        : ''}
-                    </p>
-                    <p>
-                      <strong>Organizaciones / Programas:</strong>{' '}
-                      {detalle.programa_social === 'Sí' ? detalle.programa_social_detalle : 'Ninguno'}
-                    </p>
-
-                    <h4>📝 Observaciones de Campo</h4>
-                    <div className="ficha-observaciones-box">
-                      "{detalle.observaciones || fichaSeleccionada.observaciones || 'Sin observaciones registradas.'}"
-                    </div>
-                  </div>
+                  <DetalleFichaCompleta vecino={fichaSeleccionada} />
                 )}
 
-                {/* Botones inferiores: PDF + Editar (Admin/Coord) + Eliminar (Admin) */}
                 <div className="ficha-modal-actions" style={{ gap: '12px', flexWrap: 'wrap' }}>
                   <button
                     type="button"

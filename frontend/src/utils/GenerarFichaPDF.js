@@ -44,9 +44,52 @@ function dividirLineas(texto, maxChars) {
   return lineas;
 }
 
+function buscarEnDetalle(det, exactas = [], parciales = []) {
+  if (!det || typeof det !== 'object') return null;
+  const entries = Object.entries(det);
+
+  for (const k of exactas) {
+    const kl = k.toLowerCase();
+    for (const [rk, rv] of entries) {
+      if (rk.trim().toLowerCase() === kl && rv !== null && rv !== undefined && String(rv).trim() !== '') {
+        return rv;
+      }
+    }
+  }
+
+  for (const p of parciales) {
+    const pl = p.toLowerCase();
+    for (const [rk, rv] of entries) {
+      if (rk.trim().toLowerCase().includes(pl) && rv !== null && rv !== undefined && String(rv).trim() !== '') {
+        return rv;
+      }
+    }
+  }
+
+  return null;
+}
+
+function fmtVal(val) {
+  if (val === null || val === undefined || val === '') return 'No informa';
+  if (Array.isArray(val)) {
+    const limpios = val.map((x) => String(x).trim()).filter(Boolean);
+    return limpios.length > 0 ? limpios.join(', ') : 'No informa';
+  }
+  const str = String(val).trim();
+  if (!str || str.toLowerCase() === 'nan' || str.toLowerCase() === 'none') return 'No informa';
+  return str;
+}
+
 export function descargarFichaPdf(vecino) {
   const d = vecino?.encuesta_detalle || {};
+  const ft = vecino?.ficha_tecnica || {};
+  const sub = ft?.subindices || {};
+  const vp = ft?.vulnerabilidad_principal || {};
+  const alertas = Array.isArray(ft?.alertas_tecnicas) ? ft.alertas_tecnicas : [];
   const fechaEmision = new Date().toLocaleDateString('es-CL');
+
+  const getC = (exactas, parciales = []) => fmtVal(buscarEnDetalle(d, exactas, parciales));
+  const fmtPct = (val) => (val !== null && val !== undefined ? `${val}%` : 'Sin datos');
 
   const paginas = [[]];
   let y = 760;
@@ -56,13 +99,13 @@ export function descargarFichaPdf(vecino) {
     y = 780;
   };
 
-  const verificarSalto = (alturaNecesaria = 24) => {
+  const verificarSalto = (alturaNecesaria = 22) => {
     if (y - alturaNecesaria < 55) {
       nuevaPagina();
     }
   };
 
-  const escribirTexto = (texto, x, posY, { bold = false, size = 10, color = '0.18 0.22 0.28' } = {}) => {
+  const escribirTexto = (texto, x, posY, { bold = false, size = 9.5, color = '0.18 0.22 0.28' } = {}) => {
     const font = bold ? '/F2' : '/F1';
     paginas[paginas.length - 1].push(
       `BT ${color} rg ${font} ${size} Tf 1 0 0 1 ${x} ${posY} Tm (${pdfEscape(texto)}) Tj ET`
@@ -78,22 +121,22 @@ export function descargarFichaPdf(vecino) {
   };
 
   const agregarSeccion = (titulo) => {
-    verificarSalto(36);
-    y -= 10;
-    escribirTexto(titulo, 45, y, { bold: true, size: 11.5, color: '0.17 0.42 0.69' });
-    y -= 5;
+    verificarSalto(32);
+    y -= 8;
+    escribirTexto(titulo, 45, y, { bold: true, size: 10.8, color: '0.17 0.42 0.69' });
+    y -= 4;
     dibujarLinea(45, y, 550, y, '0.75 0.82 0.90');
-    y -= 15;
+    y -= 13;
   };
 
   const agregarCampo = (etiqueta, valor) => {
     const lineas = dividirLineas(valor, 66);
-    verificarSalto(lineas.length * 14 + 4);
-    escribirTexto(`${etiqueta}:`, 45, y, { bold: true, size: 9.8, color: '0.15 0.18 0.22' });
+    verificarSalto(lineas.length * 12.5 + 3);
+    escribirTexto(`${etiqueta}:`, 45, y, { bold: true, size: 9.2, color: '0.15 0.18 0.22' });
     lineas.forEach((linea, idx) => {
-      escribirTexto(linea, 195, y - idx * 13.5, { bold: false, size: 9.8, color: '0.22 0.26 0.31' });
+      escribirTexto(linea, 195, y - idx * 12, { bold: false, size: 9.2, color: '0.22 0.26 0.31' });
     });
-    y -= lineas.length * 13.5 + 4;
+    y -= lineas.length * 12 + 3;
   };
 
   // Encabezado Institucional
@@ -103,9 +146,9 @@ export function descargarFichaPdf(vecino) {
     size: 13,
     color: '1 1 1'
   });
-  escribirTexto('Ficha Individual de Caracterizacion Persona Mayor (IVPM 2026)', 45, 795, {
+  escribirTexto('Ficha Resumen Individual de Riesgo Social - Personas Mayores (IVPM)', 45, 795, {
     bold: false,
-    size: 10,
+    size: 9.8,
     color: '0.94 0.98 0.94'
   });
   escribirTexto(`Emitido: ${fechaEmision}`, 465, 795, {
@@ -114,93 +157,127 @@ export function descargarFichaPdf(vecino) {
     color: '0.94 0.98 0.94'
   });
 
-  y = 742;
+  y = 744;
 
-  // Nombre y Nivel de Riesgo
-  escribirTexto(vecino.nombre || 'SIN NOMBRE', 45, y, { bold: true, size: 14, color: '0.10 0.13 0.18' });
-  y -= 18;
+  escribirTexto(vecino.nombre || 'SIN NOMBRE', 45, y, { bold: true, size: 13.5, color: '0.10 0.13 0.18' });
+  y -= 16;
   const ivpmTexto =
     vecino.ivpm_score !== null && vecino.ivpm_score !== undefined
       ? `${vecino.ivpm_score} / 100 pts`
       : 'N/A';
   escribirTexto(
-    `Nivel IVPM: ${vecino.nivel_riesgo || 'Sin evaluar'}   |   Puntaje Global: ${ivpmTexto}`,
+    `RUT: ${vecino.rut || 'SIN RUT'}   |   Nivel IVPM: ${vecino.nivel_riesgo || 'Sin evaluar'} (${ivpmTexto})`,
     45,
     y,
-    { bold: true, size: 10.5, color: '0.75 0.22 0.17' }
+    { bold: true, size: 10, color: '0.75 0.22 0.17' }
   );
-  y -= 12;
+  y -= 8;
 
-  // 1. Identificación General
-  agregarSeccion('1. Identificacion y Ubicacion Territorial');
-  agregarCampo('RUT', vecino.rut || 'SIN RUT');
-  agregarCampo('Edad / Genero', `${vecino.edad ? `${vecino.edad} años` : 'No registrada'} - ${d.genero || 'No informa'}`);
-  agregarCampo('Telefono', d.pm_telefono || 'No informa');
-  agregarCampo('Contacto Emergencia', d.contacto_emergencia || 'No informa');
-  agregarCampo('Direccion', vecino.direccion || 'No informa');
-  agregarCampo('Unidad Vecinal / Villa', `${vecino.unidad_vecinal || 'No informa'}${d.villa ? ` (${d.villa})` : ''}`);
-  agregarCampo('Territorio (Franja)', vecino.franja || 'No informa');
-  agregarCampo('Tramo RSH', d.tramo_rsh || 'No informa');
-  agregarCampo('Estado de Visita', vecino.hallazgo || 'No informa');
+  // Cálculo de Riesgo Social Predominante según los 3 índices de Paty (sin derivación)
+  const candidatosRiesgo = [
+    {
+      nombre: 'Necesidad de Apoyo Social Inmediato',
+      puntaje: sub.apoyo_social_inmediato,
+      orientacion:
+        'Identifica situaciones que requieren atencion o intervencion prioritaria en salud, caracterizacion social y redes de apoyo.'
+    },
+    {
+      nombre: 'Riesgo de Perdida de Autonomia',
+      puntaje: sub.perdida_autonomia,
+      orientacion:
+        'Identifica condiciones que comprometen la capacidad de la persona mayor para desenvolverse de manera independiente en su vida diaria y entorno.'
+    },
+    {
+      nombre: 'Inseguridad Material',
+      puntaje: sub.inseguridad_material,
+      orientacion:
+        'Identifica condiciones economicas, habitacionales y sociales que afectan la calidad de vida y la satisfaccion de necesidades basicas.'
+    }
+  ].filter((x) => x.puntaje !== null && x.puntaje !== undefined);
 
-  // 2. Salud y Funcionalidad
-  agregarSeccion('2. Antecedentes de Salud y Funcionalidad');
-  agregarCampo(
-    'Centro de Salud',
-    d.salud_centro_nombre
-      ? `${d.salud_centro_nombre} (${d.salud_centro_comuna || 'La Granja'})`
-      : 'No registrado'
-  );
-  const patologiasTxt =
-    Array.isArray(d.patologias) && d.patologias.length > 0
-      ? d.patologias.join(', ')
-      : 'Ninguna declarada';
-  agregarCampo('Patologias', `${patologiasTxt}${d.patologias_otra ? ` (${d.patologias_otra})` : ''}`);
-  agregarCampo('Tratamiento', d.patologias_tratamiento || 'No informa');
-  agregarCampo(
-    'Discapacidad',
-    d.discapacidad_aplica === 'Sí'
-      ? `${d.discapacidad_tipo || ''} - Credencial: ${d.discapacidad_credencial || 'No informa'}`
-      : 'No presenta'
-  );
-  agregarCampo(
-    'Ayuda Tecnica',
-    `${d.ayuda_tecnica_aplica || 'No informa'}${d.ayuda_tecnica_detalle ? ` (${d.ayuda_tecnica_detalle})` : ''}`
-  );
+  candidatosRiesgo.sort((a, b) => b.puntaje - a.puntaje);
+  const riesgoTop =
+    candidatosRiesgo[0] ||
+    (vp.dimension
+      ? { nombre: vp.dimension, puntaje: vp.puntaje ?? 0, orientacion: vp.accion_sugerida }
+      : null);
 
-  // 3. Vivienda y Habitabilidad
-  agregarSeccion('3. Vivienda y Entorno Habitacional');
-  agregarCampo('Situacion Habitacional', d.situacion_habitacional || 'No informa');
-  agregarCampo('Material Predominante', d.material_predominante || 'No informa');
-  agregarCampo('Estado Vivienda', d.estado_vivienda || 'No informa');
-  agregarCampo('Revision Electrica', d.revision_electrica || 'No informa');
-  agregarCampo('Calefaccion', d.calefaccion || 'No informa');
-  agregarCampo('Alimentacion diaria', d.alimentacion_frecuencia || 'No informa');
+  if (riesgoTop) {
+    agregarSeccion('Riesgo Social Predominante');
+    agregarCampo('Riesgo Predominante', `${riesgoTop.nombre} (${riesgoTop.puntaje}% de riesgo)`);
+    if (riesgoTop.orientacion) {
+      agregarCampo('Orientacion Tecnica', riesgoTop.orientacion);
+    }
 
-  // 4. Redes de Apoyo y Previsión
-  agregarSeccion('4. Redes de Apoyo, Prevision y Participacion');
-  agregarCampo('Convivientes en hogar', `${d.convivientes_cantidad || '1'} persona(s)`);
-  agregarCampo('Frecuencia de Visitas', d.frecuencia_visitas || 'No informa');
-  const cuidadoresTxt =
-    Array.isArray(d.recibe_cuidados_quien) && d.recibe_cuidados_quien.length > 0
-      ? ` (${d.recibe_cuidados_quien.join(', ')})`
-      : '';
-  agregarCampo('Recibe Cuidados', `${d.recibe_cuidados || 'No informa'}${cuidadoresTxt}`);
-  const pensionTxt =
-    Array.isArray(d.pension_tipo) && d.pension_tipo.length > 0 ? d.pension_tipo.join(', ') : 'No informa';
-  agregarCampo('Pension', d.pensionado === 'Sí' ? pensionTxt : d.pensionado || 'No informa');
-  agregarCampo(
-    'Programas / Org.',
-    d.programa_social === 'Sí' ? d.programa_social_detalle || 'Si participa' : 'Ninguno'
-  );
+    if (alertas.length > 0) {
+      alertas.forEach((alerta, i) => {
+        agregarCampo(`Alerta Prioritaria ${i + 1}`, alerta);
+      });
+    }
+  }
 
-  // 5. Observaciones de Campo
-  agregarSeccion('5. Observaciones de Campo');
-  const obs = d.observaciones || vecino.observaciones || 'Sin observaciones registradas.';
-  const lineasObs = dividirLineas(`"${obs}"`, 82);
-  verificarSalto(lineasObs.length * 14 + 10);
+  // 1. Caracterización Territorial
+  agregarSeccion('1. Caracterizacion Territorial');
+  agregarCampo('Territorio / Franja', vecino.franja || getC(['franja'], ['franja']));
+  agregarCampo('Unidad Vecinal / Villa', vecino.unidad_vecinal || getC(['unidad_vecinal', 'villa'], ['unidad vecinal', 'villa']));
+  agregarCampo('Direccion', vecino.direccion || getC(['direccion'], ['dirección completa', 'direccion completa']));
+  agregarCampo('Estado de Visita', vecino.hallazgo || getC(['hallazgo'], ['hallazgo']));
+
+  // 2. Antecedentes de la Persona Mayor
+  agregarSeccion('2. Antecedentes de la Persona Mayor');
+  agregarCampo('Edad y Genero', `${vecino.edad ? `${vecino.edad} años` : getC(['edad'], ['5) edad'])} - ${getC(['genero'], ['6) género', '6) genero'])}`);
+  agregarCampo('Telefono PM', getC(['pm_telefono'], ['3) número de teléfono', '3) numero de telefono']));
+  agregarCampo('Contacto Emergencia', getC(['contacto_emergencia'], ['4) número de emergencia', '4) numero de emergencia']));
+
+  // 3. Antecedentes de Salud y Funcionalidad
+  agregarSeccion(`3. Antecedentes de Salud y Funcionalidad (${fmtPct(ft.D3_Salud ?? ft.D5_Salud)})`);
+  agregarCampo('Centro de Salud', `${getC(['salud_centro_nombre'], ['12) ¿en qué centro'])} (${getC(['salud_centro_comuna'], ['13) comuna'])})`);
+  agregarCampo('Patologias', `${getC(['patologias'], ['15) ¿cuál(es) de las siguientes'])}${d.patologias_otra ? ` (${d.patologias_otra})` : ''}`);
+  agregarCampo('Tratamiento Medico', getC(['patologias_tratamiento'], ['16) ¿actualmente está tratando']));
+  agregarCampo('Discapacidad / Cred.', `${getC(['discapacidad_aplica'], ['18) ¿presenta alguna discapacidad'])} (${getC(['discapacidad_tipo'], ['19) ¿tipo de discapacidad'])} - Cred: ${getC(['discapacidad_credencial'], ['20) ¿tiene su credencial'])})`);
+  agregarCampo('Ayuda Tecnica', `${getC(['ayuda_tecnica_aplica'], ['22) utiliza o requiere'])} (${getC(['ayuda_tecnica_detalle'], ['23) ¿cuál?'])})`);
+
+  // 4. Antecedentes Laborales y Previsionales
+  agregarSeccion(`4. Antecedentes Laborales y Previsionales (${fmtPct(ft.D4_Laboral)})`);
+  agregarCampo('Actividad Laboral', getC(['actividad_laboral'], ['44) ¿actualmente realiza']));
+  agregarCampo('Pension', `${getC(['pensionado', 'pension'], ['47) se encuentra pensionado'])} (${getC(['pension_tipo'], ['48) indique el tipo de pensión'])})`);
+  agregarCampo('Ingreso / Monto', getC(['ingreso_mensual', 'pension_monto'], ['46) ingreso mensual', '49) ¿cuál es el monto']));
+
+  // 5. Participación Comunitaria
+  agregarSeccion(`5. Participacion Comunitaria (${fmtPct(ft.D5_Participacion_Comunitaria ?? ft.D7_Comunitaria)})`);
+  agregarCampo('Programas Sociales', `${getC(['programa_social'], ['50) ¿participa de algún programa'])} (${getC(['programa_social_detalle'], ['51) ¿cuál?'])})`);
+  agregarCampo('Organizaciones', `${getC(['organizacion_comunitaria'], ['52) ¿participa de alguna organización'])} (${getC(['organizacion_comunitaria_detalle'], ['53) ¿cuál?'])})`);
+  agregarCampo('Talleres / Actividades', getC(['talleres_comunitarios'], ['54) ¿asiste a talleres']));
+
+  // 6. Caracterización de Vivienda
+  agregarSeccion(`6. Caracterizacion de Vivienda (${fmtPct(ft.D6_Vivienda)})`);
+  agregarCampo('Situacion Habitacional', getC(['situacion_habitacional'], ['34) ¿cuál es su situación habitacional']));
+  agregarCampo('Material Predominante', getC(['material_predominante'], ['36) ¿cuál es el material predominante']));
+  agregarCampo('Estado Vivienda', getC(['estado_vivienda'], ['40) ¿cómo considera el estado general']));
+  agregarCampo('Revision Electrica', getC(['revision_electrica'], ['37) ¿cuándo fue la última vez']));
+
+  // 7. Caracterización Social
+  agregarSeccion(`7. Caracterizacion Social (${fmtPct(ft.D7_Social ?? ft.D4_Social)})`);
+  agregarCampo('Tramo RSH', vecino.rsh || getC(['tramo_rsh', 'rsh_tramo', 'rsh'], ['10) tramo del rsh']));
+  agregarCampo('Alimentacion Diaria', getC(['alimentacion_frecuencia'], ['41) ¿cuántas veces al día']));
+  agregarCampo('Calidad Alimentaria', getC(['alimentacion_caracteristicas'], ['42) en qué consiste su alimentación']));
+  agregarCampo('Calefaccion y Abrigo', getC(['calefaccion'], ['43) para calefaccionarse y abrigarse']));
+
+  // 8. Antecedentes de Redes de Apoyo
+  agregarSeccion(`8. Antecedentes de Redes de Apoyo (${fmtPct(ft.D8_Redes_Apoyo)})`);
+  agregarCampo('Convivientes Hogar', `${getC(['convivientes_cantidad'], ['24) indique la cantidad de personas'])} (${getC(['con_quien_vive'], ['25) ¿con quién(es) vive'])})`);
+  agregarCampo('Frecuencia Visitas', getC(['frecuencia_visitas'], ['33) ¿con qué frecuencia recibe visitas']));
+  agregarCampo('Recibe Cuidados', getC(['recibe_cuidados'], ['31) ¿recibe ayuda']));
+  agregarCampo('Cuida a Otra Persona', getC(['cuida_persona'], ['28) ¿actualmente cuida']));
+
+  // Observaciones de Campo
+  agregarSeccion('Observaciones de Campo');
+  const obsRaw = getC(['observaciones'], ['55) registrar información adicional']);
+  const obs = obsRaw !== 'No informa' ? obsRaw : (vecino.observaciones || 'Sin observaciones registradas.');
+  const lineasObs = dividirLineas(`"${obs}"`, 84);
+  verificarSalto(lineasObs.length * 13 + 10);
   lineasObs.forEach((linea, idx) => {
-    escribirTexto(linea, 45, y - idx * 14, { bold: false, size: 10, color: '0.20 0.24 0.29' });
+    escribirTexto(linea, 45, y - idx * 13, { bold: false, size: 9.5, color: '0.20 0.24 0.29' });
   });
 
   // Pie de página en cada hoja
@@ -208,7 +285,7 @@ export function descargarFichaPdf(vecino) {
   paginas.forEach((comandos, idx) => {
     comandos.push('0.82 0.85 0.88 RG 0.6 w 45 42 m 550 42 l S');
     comandos.push(
-      `BT 0.45 0.50 0.55 rg /F1 8.5 Tf 1 0 0 1 45 28 Tm (Sistema de Gestion de Encuestas Personas Mayores - DIDECO La Granja) Tj ET`
+      `BT 0.45 0.50 0.55 rg /F1 8.5 Tf 1 0 0 1 45 28 Tm (Ficha Resumen Individual de Riesgo Social - DIDECO La Granja) Tj ET`
     );
     comandos.push(
       `BT 0.45 0.50 0.55 rg /F1 8.5 Tf 1 0 0 1 495 28 Tm (Pagina ${idx + 1} de ${totalPaginas}) Tj ET`
@@ -223,7 +300,7 @@ export function descargarFichaPdf(vecino) {
   };
 
   const catalogId = agregarObj('<< /Type /Catalog /Pages 2 0 R >>');
-  const pagesId = agregarObj(''); // se rellena luego
+  const pagesId = agregarObj('');
   const fontRegularId = agregarObj(
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'
   );
@@ -273,7 +350,7 @@ export function descargarFichaPdf(vecino) {
 
   const link = document.createElement('a');
   link.href = url;
-  link.download = `Ficha_IVPM_${nombreLimpio}.pdf`;
+  link.download = `Ficha_Resumen_IVPM_${nombreLimpio}.pdf`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

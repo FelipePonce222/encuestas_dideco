@@ -27,22 +27,44 @@ def _es_no_puntuable(txt):
     return any(p in txt for p in patrones_nulos)
 
 
+DERIVACIONES_DIMENSION = {
+    "Salud": {
+        "departamento": "Departamento de Atención Médica de Adultos Mayores / CESFAM",
+        "accion": "Evaluación geriátrica integral, continuidad de tratamiento y gestión de ayudas técnicas.",
+    },
+    "Vivienda": {
+        "departamento": "Departamento de Vivienda y Habitabilidad / SECPLA",
+        "accion": "Evaluación técnica habitacional, seguridad eléctrica, saneamiento y subsidios de mejoramiento.",
+    },
+    "Caracterización Social": {
+        "departamento": "Departamento Social DIDECO / Oficina RSH",
+        "accion": "Actualización de Registro Social de Hogares, apoyo alimentario y subsidios monetarios.",
+    },
+    "Redes de Apoyo": {
+        "departamento": "Oficina Comunal del Adulto Mayor / Programa Vínculos",
+        "accion": "Activación de redes comunitarias, seguimiento psicosocial y apoyo a cuidadores.",
+    },
+    "Antecedentes Laborales": {
+        "departamento": "Oficina de Pensiones y Previsión Social / OMIL",
+        "accion": "Orientación previsional (PGU/pensiones) y apoyo en generación de ingresos.",
+    },
+    "Participación Comunitaria": {
+        "departamento": "Oficina del Adulto Mayor / Organizaciones Comunitarias",
+        "accion": "Vinculación con clubes de adulto mayor, talleres y programas municipales.",
+    },
+}
+
+
 def calcular_ivpm_registro(row):
     """
-    Calcula el IVPM global y por dimensión según la Propuesta Metodológica
-    de la I. Municipalidad de La Granja (DIDECO 2026).
+    Calcula el IVPM global, el desglose de las 8 dimensiones de la Ficha Técnica Individual,
+    los 3 índices específicos de riesgo y la derivación municipal sugerida.
 
-    Etapa 1: Cada indicador válido se transforma a escala 0 - 100 y se pondera
-             internamente dentro de su dimensión (omitiendo indicadores no puntuables).
-    Etapa 2: Se calcula el promedio ponderado global (0 - 100) entre las dimensiones
-             con información válida y se clasifica en los 4 tramos oficiales.
-
-    Retorna: (puntaje_global, nivel_riesgo, detalle_dimensiones)
+    Retorna: (puntaje_global, nivel_riesgo, detalle_tecnico)
     """
     if not isinstance(row, dict):
         return None, "Sin evaluar", {}
 
-    # Busca primero por llaves exactas (case-insensitive) y luego por subcadenas en encabezados Excel
     row_lower = {str(k).strip().lower(): v for k, v in row.items()}
 
     def get_raw(exact_keys, contains_patterns=None):
@@ -62,7 +84,7 @@ def calcular_ivpm_registro(row):
         return _normalizar_texto(get_raw(exact_keys, contains_patterns))
 
     # =========================================================================
-    # DIMENSIÓN 2: SITUACIÓN AL MOMENTO DE LA VISITA (Filtro de admisibilidad)
+    # FILTRO DE ADMISIBILIDAD DE LA VISITA
     # =========================================================================
     hallazgo = get_val(
         ["hallazgo", "situacion_visita"],
@@ -82,19 +104,47 @@ def calcular_ivpm_registro(row):
         return None, "Sin evaluar", {}
 
     def promedio_ponderado(items_peso_valor):
-        """items_peso_valor: lista de tuplas (peso, valor_0_a_100_o_None)."""
         validos = [(p, v) for (p, v) in items_peso_valor if v is not None]
         if not validos:
             return None
         suma_pesos = sum(p for p, _ in validos)
         if suma_pesos <= 0:
             return None
-        return round(sum(p * v for p, v in validos) / suma_pesos, 2)
+        return round(sum(p * v for p, v in validos) / suma_pesos, 1)
 
     # =========================================================================
-    # DIMENSIÓN 4: SOCIAL (Peso Global: 15% | 4 indicadores al 25% c/u)
+    # DIMENSIÓN 1: CARACTERIZACIÓN TERRITORIAL (Descriptiva)
     # =========================================================================
-    # 4.1 Tramo del RSH (25%)
+    territorio_info = {
+        "franja": str(get_raw(["franja"], ["franja"]) or "No registrado").strip(),
+        "unidad_vecinal": str(get_raw(["unidad_vecinal", "villa"], ["unidad vecinal", "villa"]) or "No registrada").strip(),
+        "direccion": str(get_raw(["direccion"], ["dirección", "direccion"]) or "No registrada").strip(),
+    }
+
+    # =========================================================================
+    # DIMENSIÓN 2: ANTECEDENTES DE LA PERSONA MAYOR (Descriptiva + Edad)
+    # =========================================================================
+    edad_raw = get_raw(["edad"], ["edad"])
+    edad_num = None
+    if edad_raw is not None:
+        dig = re.findall(r"\d+", str(edad_raw))
+        if dig:
+            edad_num = int(dig[0])
+
+    s_edad_riesgo = None
+    if edad_num is not None:
+        if edad_num >= 80:
+            s_edad_riesgo = 100.0
+        elif edad_num >= 75:
+            s_edad_riesgo = 65.0
+        elif edad_num >= 65:
+            s_edad_riesgo = 30.0
+        else:
+            s_edad_riesgo = 0.0
+
+    # =========================================================================
+    # DIMENSIÓN 3 (Tabla IVPM 4): CARACTERIZACIÓN SOCIAL (Peso Global: 15%)
+    # =========================================================================
     rsh_raw = get_val(
         ["rsh", "tramo_rsh", "rsh_tramo", "registro_social_hogares", "calificacion_socioeconomica"],
         ["tramo del rsh", "registro social", "rsh"],
@@ -122,7 +172,6 @@ def calcular_ivpm_registro(row):
     elif rsh_tiene in ["no", "no tiene", "no sabe"]:
         s_rsh = 0.0
 
-    # 4.2 Frecuencia de alimentación (25%)
     alim_freq = get_val(
         ["alimentacion_frecuencia", "frecuencia_alimentacion"],
         ["cuántas veces al día se alimenta", "cuantas veces al dia se alimenta", "frecuencia de alimentación"],
@@ -138,7 +187,6 @@ def calcular_ivpm_registro(row):
         elif "4" in alim_freq or "cuatro" in alim_freq or "más" in alim_freq or "mas" in alim_freq:
             s_alim_freq = 0.0
 
-    # 4.3 Características / suficiencia de la alimentación (25%)
     alim_car = get_val(
         ["alimentacion_caracteristicas", "alimentacion_calidad", "alimentacion_consiste"],
         ["consiste su alimentación", "consiste su alimentacion", "calidad alimentaria"],
@@ -154,7 +202,6 @@ def calcular_ivpm_registro(row):
         elif "variada y suficiente" in alim_car:
             s_alim_car = 0.0
 
-    # 4.4 Calefacción y abrigo (25%) — Si hay múltiples opciones, no se suman: se toma la mejor cobertura (mínimo riesgo)
     calef_raw = get_raw(
         ["calefaccion", "calefaccion_abrigo", "sistema_calefaccion"],
         ["calefaccionarse", "abrigarse", "calefacción", "calefaccion"],
@@ -168,11 +215,9 @@ def calcular_ivpm_registro(row):
         )
         puntajes_calef = []
         for op in opciones_calef:
-            if not op or _es_no_puntuable(op) or op == "otros" or op == "otro":
+            if not op or _es_no_puntuable(op) or op in ("otros", "otro"):
                 continue
-            if "estufa a gas" in op or "gas" in op:
-                puntajes_calef.append(30.0)
-            elif "parafina" in op:
+            if "estufa a gas" in op or "gas" in op or "parafina" in op:
                 puntajes_calef.append(30.0)
             elif "frazada" in op:
                 puntajes_calef.append(50.0)
@@ -189,11 +234,8 @@ def calcular_ivpm_registro(row):
     ])
 
     # =========================================================================
-    # DIMENSIÓN 5: ANTECEDENTES DE SALUD (Peso Global: 15%)
-    # 5.1 Acceso (15%) | 5.2 Morbilidad (20%) | 5.3 Tratamiento (20%)
-    # 5.4 Vacunación (10%) | 5.5 Discapacidad (15%) | 5.6 Ayudas técnicas (20%)
+    # DIMENSIÓN 4 (Tabla IVPM 5): ANTECEDENTES DE SALUD (Peso Global: 15%)
     # =========================================================================
-    # 5.1 Acceso a servicios de salud (15%)
     centro_salud = get_val(
         ["salud_centro_nombre", "centro_salud", "inscrito_cesfam", "prevision_salud"],
         ["centro de salud", "cesfam", "previsión", "prevision"],
@@ -205,7 +247,6 @@ def calcular_ivpm_registro(row):
         else:
             s_salud_acceso = 0.0
 
-    # 5.2 Morbilidad y patologías declaradas (20%)
     patologia = get_val(
         ["presenta_patologia", "tiene_patologia"],
         ["patología de salud", "patologia de salud", "enfermedad crónica", "enfermedad cronica"],
@@ -217,7 +258,6 @@ def calcular_ivpm_registro(row):
         elif patologia == "no" or "ninguna" in patologia:
             s_salud_morb = 0.0
 
-    # 5.3 Continuidad del tratamiento (20%)
     tratamiento = get_val(
         ["patologias_tratamiento", "continuidad_tratamiento", "en_tratamiento"],
         ["en tratamiento", "tratamiento médico", "tratamiento medico"],
@@ -231,7 +271,6 @@ def calcular_ivpm_registro(row):
         elif tratamiento == "no" or tratamiento.startswith("no,"):
             s_salud_trat = 100.0
 
-    # 5.4 Prevención y vacunación (10%)
     vacunas = get_val(
         ["vacunacion", "vacunas", "vacuna_al_dia"],
         ["vacuna", "vacunación", "vacunacion"],
@@ -245,7 +284,6 @@ def calcular_ivpm_registro(row):
         elif vacunas == "no" or "ninguna" in vacunas:
             s_salud_vac = 100.0
 
-    # 5.5 Discapacidad y acreditación (15%)
     discapacidad = get_val(
         ["discapacidad_aplica", "presenta_discapacidad"],
         ["alguna discapacidad", "presenta discapacidad"],
@@ -266,7 +304,6 @@ def calcular_ivpm_registro(row):
             else:
                 s_salud_disc = 100.0
 
-    # 5.6 Ayudas técnicas (20%)
     ayuda_tec = get_val(
         ["ayuda_tecnica_aplica", "ayuda_tecnica"],
         ["ayuda técnica", "ayuda tecnica"],
@@ -290,11 +327,8 @@ def calcular_ivpm_registro(row):
     ])
 
     # =========================================================================
-    # DIMENSIÓN 6: VIVIENDA Y HABITABILIDAD (Peso Global: 15%)
-    # 6.1 Tenencia (15%) | 6.2 Materialidad (20%) | 6.3 Eléctrica (25%)
-    # 6.4 Alcantarillado (20%) | 6.5 Conservación (20%)
+    # DIMENSIÓN 5 (Tabla IVPM 6): VIVIENDA Y HABITABILIDAD (Peso Global: 15%)
     # =========================================================================
-    # 6.1 Seguridad de la tenencia habitacional (Max = 2)
     tenencia = get_val(
         ["situacion_habitacional", "tenencia_vivienda"],
         ["situación habitacional", "situacion habitacional"],
@@ -302,13 +336,12 @@ def calcular_ivpm_registro(row):
     s_viv_tenencia = None
     if tenencia and not _es_no_puntuable(tenencia) and tenencia != "otro":
         if "cedida" in tenencia or "allegado" in tenencia or "calle" in tenencia:
-            s_viv_tenencia = (2.0 / 2.0) * 100.0
+            s_viv_tenencia = 100.0
         elif any(t in tenencia for t in ["deuda", "arrendatario", "usufructo", "herencia", "copropiedad"]):
-            s_viv_tenencia = (1.0 / 2.0) * 100.0
+            s_viv_tenencia = 50.0
         elif "propietario" in tenencia:
             s_viv_tenencia = 0.0
 
-    # 6.2 Materialidad de la vivienda (Max = 1)
     material = get_val(
         ["material_predominante", "material_vivienda"],
         ["material predominante"],
@@ -320,7 +353,6 @@ def calcular_ivpm_registro(row):
         elif "madera" in material or "mixto" in material:
             s_viv_material = 100.0
 
-    # 6.3 Seguridad de las instalaciones eléctricas (Max = 3)
     electrica = get_val(
         ["revision_electrica", "sistema_electrico"],
         ["revisión al sistema eléctrico", "revision al sistema electrico", "sistema eléctrico"],
@@ -328,15 +360,14 @@ def calcular_ivpm_registro(row):
     s_viv_electrica = None
     if electrica and not _es_no_puntuable(electrica):
         if "menos de 1" in electrica:
-            s_viv_electrica = (0.0 / 3.0) * 100.0
+            s_viv_electrica = 0.0
         elif "entre 1 y 5" in electrica or "1 y 5" in electrica:
-            s_viv_electrica = (1.0 / 3.0) * 100.0
+            s_viv_electrica = 33.3
         elif "más de 5" in electrica or "mas de 5" in electrica:
-            s_viv_electrica = (2.0 / 3.0) * 100.0
+            s_viv_electrica = 66.7
         elif "nunca" in electrica:
-            s_viv_electrica = (3.0 / 3.0) * 100.0
+            s_viv_electrica = 100.0
 
-    # 6.4 Sistema de alcantarillado y saneamiento (Max = 3; se toma el mayor puntaje de sus 2 indicadores)
     alc_tipo = get_val(
         ["alcantarillado_tipo", "sistema_alcantarillado"],
         ["cómo es el sistema de alcantarillado", "como es el sistema de alcantarillado"],
@@ -358,7 +389,6 @@ def calcular_ivpm_registro(row):
             pts_alc.append(0.0)
     s_viv_alcantarillado = (max(pts_alc) / 3.0) * 100.0 if pts_alc else None
 
-    # 6.5 Estado general de conservación de la vivienda (Max = 3)
     estado_viv = get_val(
         ["estado_vivienda", "conservacion_vivienda"],
         ["estado general de su vivienda", "estado general de la vivienda"],
@@ -366,11 +396,11 @@ def calcular_ivpm_registro(row):
     s_viv_estado = None
     if estado_viv and not _es_no_puntuable(estado_viv):
         if "muy malo" in estado_viv or "inhabitable" in estado_viv:
-            s_viv_estado = (3.0 / 3.0) * 100.0
+            s_viv_estado = 100.0
         elif "malo" in estado_viv:
-            s_viv_estado = (2.0 / 3.0) * 100.0
+            s_viv_estado = 66.7
         elif "regular" in estado_viv:
-            s_viv_estado = (1.0 / 3.0) * 100.0
+            s_viv_estado = 33.3
         elif "bueno" in estado_viv:
             s_viv_estado = 0.0
 
@@ -383,10 +413,8 @@ def calcular_ivpm_registro(row):
     ])
 
     # =========================================================================
-    # DIMENSIÓN 7: PARTICIPACIÓN COMUNITARIA (Peso Global: 10%)
-    # D7.1 Programas (30%) | D7.2 Organizaciones (35%) | D7.3 Talleres (35%)
+    # DIMENSIÓN 6 (Tabla IVPM 7): PARTICIPACIÓN COMUNITARIA (Peso Global: 10%)
     # =========================================================================
-    # D7.1 Vinculación con programas sociales o municipales (30%)
     prog_social = get_val(
         ["programa_social", "participa_programa"],
         ["programa social o municipal"],
@@ -398,7 +426,6 @@ def calcular_ivpm_registro(row):
         elif prog_social == "no":
             s_com_prog = 100.0
 
-    # D7.2 Participación en organizaciones comunitarias (35%)
     org_com = get_val(
         ["organizacion_comunitaria", "participa_organizacion"],
         ["organización comunitaria", "organizacion comunitaria"],
@@ -410,7 +437,6 @@ def calcular_ivpm_registro(row):
         elif org_com == "no" or "no participa" in org_com:
             s_com_org = 100.0
 
-    # D7.3 Participación en talleres y actividades comunitarias (35%)
     talleres = get_val(
         ["talleres_comunitarios", "actividades_comunitarias", "asiste_talleres"],
         ["talleres o actividades comunitarias", "actividades comunitarias"],
@@ -429,12 +455,31 @@ def calcular_ivpm_registro(row):
     ])
 
     # =========================================================================
-    # DIMENSIÓN 8: ANTECEDENTES REDES DE APOYO (Peso Global: 15%)
-    # Ponderación interna proporcional al puntaje máximo de cada indicador D8.1-D8.8
+    # DIMENSIÓN 7: ANTECEDENTES LABORALES Y PREVISIONALES (Para Ficha Técnica)
     # =========================================================================
-    indicadores_d8 = []  # tuplas (puntaje_obtenido, puntaje_maximo)
+    lab = get_val(["actividad_laboral", "trabaja", "emprendimiento"], ["actividad laboral", "emprendimiento"])
+    s_lab = None
+    if lab and not _es_no_puntuable(lab):
+        s_lab = 0.0 if (lab.startswith("sí") or lab.startswith("si")) else 60.0
 
-    # D8.1 Cantidad de personas que vive en el hogar (Max = 5)
+    pen = get_val(["pensionado", "pension", "recibe_pension", "pensión"], ["pensión", "pension"])
+    s_pen = None
+    if pen and not _es_no_puntuable(pen):
+        s_pen = 0.0 if (pen.startswith("sí") or pen.startswith("si")) else 100.0
+
+    d_laboral = promedio_ponderado([
+        (0.35, s_lab),
+        (0.65, s_pen),
+    ])
+
+    # =========================================================================
+    # DIMENSIÓN 8: ANTECEDENTES REDES DE APOYO (Peso Global: 15%)
+    # =========================================================================
+    indicadores_d8 = []
+    s_vive_solo = None
+    s_visitas_norm = None
+    s_recibe_cuidados_norm = None
+
     convivientes = get_val(
         ["convivientes_cantidad", "cantidad_personas_hogar"],
         ["cantidad de personas que vive", "personas que viven en el hogar", "convivientes"],
@@ -443,23 +488,28 @@ def calcular_ivpm_registro(row):
         nums = re.findall(r"\d+", convivientes)
         if "solo" in convivientes:
             indicadores_d8.append((5.0, 5.0))
+            s_vive_solo = 100.0
         elif "con 1 persona" in convivientes:
             indicadores_d8.append((3.0, 5.0))
+            s_vive_solo = 60.0
         elif "2 o más" in convivientes or "2 o mas" in convivientes:
             indicadores_d8.append((0.0, 5.0))
+            s_vive_solo = 0.0
         elif nums:
             n = int(nums[0])
-            # Si viene como cantidad de convivientes (0 = vive solo, 1 = vive con 1, >=2 = 2 o más)
             if "conviviente" in row_lower and n == 0:
                 indicadores_d8.append((5.0, 5.0))
+                s_vive_solo = 100.0
             elif n <= 1:
                 indicadores_d8.append((5.0, 5.0))
+                s_vive_solo = 100.0
             elif n == 2:
                 indicadores_d8.append((3.0, 5.0))
+                s_vive_solo = 60.0
             else:
                 indicadores_d8.append((0.0, 5.0))
+                s_vive_solo = 0.0
 
-    # D8.2 Con quién vive actualmente (Max = 15)
     con_quien = get_val(
         ["con_quien_vive", "convivencia_detalle"],
         ["con quién vive", "con quien vive"],
@@ -478,7 +528,6 @@ def calcular_ivpm_registro(row):
         elif "hijo" in con_quien:
             indicadores_d8.append((0.0, 15.0))
 
-    # D8.3 En su hogar vive otra persona de 60 años o más (Max = 3)
     otra_60 = get_val(
         ["otra_persona_60", "vive_otro_mayor"],
         ["otra persona de 60", "persona mayor de 60"],
@@ -489,7 +538,6 @@ def calcular_ivpm_registro(row):
         elif otra_60 == "no":
             indicadores_d8.append((3.0, 3.0))
 
-    # D8.4 Actualmente cuida o apoya de manera permanente a otra persona (Max = 10)
     cuida_otro = get_val(
         ["cuida_persona", "cuidador_permanente", "cuida_a_alguien"],
         ["cuida o apoya de manera permanente"],
@@ -502,7 +550,6 @@ def calcular_ivpm_registro(row):
         elif cuida_otro == "no":
             indicadores_d8.append((0.0, 10.0))
 
-    # D8.5 Gestionó Credencial Cuidador(a) (Max = 5) — Solo aplica si D8.4 == Sí
     if es_cuidador_permanente:
         cred_cuidador = get_val(
             ["credencial_cuidador", "gestiono_credencial_cuidador"],
@@ -514,7 +561,6 @@ def calcular_ivpm_registro(row):
             elif cred_cuidador == "no":
                 indicadores_d8.append((5.0, 5.0))
 
-    # D8.6 Recibe ayuda o cuidados de alguna persona para actividades diarias (Max = 5)
     recibe_cuidados = get_val(
         ["recibe_cuidados", "recibe_ayuda"],
         ["recibe ayuda o cuidados"],
@@ -524,10 +570,11 @@ def calcular_ivpm_registro(row):
         if recibe_cuidados.startswith("sí") or recibe_cuidados.startswith("si"):
             indicadores_d8.append((0.0, 5.0))
             recibe_cuidados_si = True
+            s_recibe_cuidados_norm = 0.0
         elif recibe_cuidados == "no":
             indicadores_d8.append((5.0, 5.0))
+            s_recibe_cuidados_norm = 100.0
 
-    # D8.7 Quién le brinda principalmente ese apoyo o cuidado (Max = 5) — Solo aplica si D8.6 == Sí
     if recibe_cuidados_si:
         quien_cuida = get_val(
             ["recibe_cuidados_quien", "quien_brinda_cuidado"],
@@ -545,7 +592,6 @@ def calcular_ivpm_registro(row):
             elif "no familiar" in quien_cuida:
                 indicadores_d8.append((5.0, 5.0))
 
-    # D8.8 Frecuencia de visitas o contacto con familiares (Max = 30)
     freq_visitas = get_val(
         ["frecuencia_visitas", "contacto_familiares"],
         ["frecuencia de visitas", "contacto con familiares"],
@@ -553,26 +599,29 @@ def calcular_ivpm_registro(row):
     if freq_visitas and not _es_no_puntuable(freq_visitas):
         if "diario" in freq_visitas:
             indicadores_d8.append((0.0, 30.0))
+            s_visitas_norm = 0.0
         elif "varias veces" in freq_visitas:
             indicadores_d8.append((3.0, 30.0))
+            s_visitas_norm = 10.0
         elif "una vez por semana" in freq_visitas or "1 vez" in freq_visitas:
             indicadores_d8.append((8.0, 30.0))
+            s_visitas_norm = 26.7
         elif "ocasionalmente" in freq_visitas:
             indicadores_d8.append((15.0, 30.0))
+            s_visitas_norm = 50.0
         elif "nunca" in freq_visitas:
             indicadores_d8.append((30.0, 30.0))
+            s_visitas_norm = 100.0
 
     d8_redes = None
     if indicadores_d8:
         suma_pts = sum(p for p, _ in indicadores_d8)
         suma_max = sum(m for _, m in indicadores_d8)
         if suma_max > 0:
-            d8_redes = round((suma_pts / suma_max) * 100.0, 2)
+            d8_redes = round((suma_pts / suma_max) * 100.0, 1)
 
     # =========================================================================
-    # ETAPA 2: ÍNDICE GLOBAL NORMALIZADO (0 - 100)
-    # Ponderación Oficial Tabla #1:
-    # Social (15%), Salud (15%), Vivienda (15%), Comunitaria (10%), Redes (15%)
+    # ETAPA 2: ÍNDICE GLOBAL NORMALIZADO (0 - 100) — SIN ALTERAR LÓGICA ACTUAL
     # =========================================================================
     puntaje_global = promedio_ponderado([
         (0.15, d4_social),
@@ -587,7 +636,6 @@ def calcular_ivpm_registro(row):
 
     puntaje_global = round(puntaje_global, 1)
 
-    # Tramos Oficiales de Vulnerabilidad (La Granja 2026)
     if puntaje_global >= 75:
         nivel = "Vulnerabilidad Crítica"
     elif puntaje_global >= 50:
@@ -597,12 +645,108 @@ def calcular_ivpm_registro(row):
     else:
         nivel = "Vulnerabilidad Baja"
 
-    dimensiones = {
-        "D4_Social": d4_social,
-        "D5_Salud": d5_salud,
-        "D6_Vivienda": d6_vivienda,
-        "D7_Comunitaria": d7_comunitaria,
-        "D8_Redes_Apoyo": d8_redes,
+    # =========================================================================
+    # MODELO FICHA TÉCNICA INDIVIDUAL: 3 SUBÍNDICES DE RIESGO ESPECÍFICOS
+    # =========================================================================
+    # A. Índice de Necesidad de Apoyo Social Inmediato (Salud, Social y Redes de Apoyo)
+    idx_apoyo_inmediato = promedio_ponderado([
+        (0.35, d8_redes),
+        (0.35, d5_salud),
+        (0.30, d4_social),
+    ])
+
+    # B. Índice de Riesgo de Pérdida de Autonomía (Salud, Vivienda y Redes de Apoyo + Edad)
+    idx_perdida_autonomia = promedio_ponderado([
+        (0.45, d5_salud),
+        (0.25, d6_vivienda),
+        (0.20, d8_redes),
+        (0.10, s_edad_riesgo),
+    ])
+
+    # C. Índice de Inseguridad Material (Vivienda, Caracterización Social y Previsión/Laboral)
+    idx_inseguridad_material = promedio_ponderado([
+        (0.45, d6_vivienda),
+        (0.40, d4_social),
+        (0.15, d_laboral),
+    ])
+
+    # =========================================================================
+    # IDENTIFICACIÓN DE RIESGO SOCIAL PREDOMINANTE (SEGÚN LOS 3 ÍNDICES DE PATY)
+    # =========================================================================
+    orientaciones_indices = {
+        "Necesidad de Apoyo Social Inmediato": (
+            "Identifica situaciones que requieren atención o intervención prioritaria "
+            "en salud, caracterización social y redes de apoyo."
+        ),
+        "Riesgo de Pérdida de Autonomía": (
+            "Identifica condiciones que comprometen la capacidad de la persona mayor "
+            "para desenvolverse de manera independiente en su vida diaria y entorno."
+        ),
+        "Inseguridad Material": (
+            "Identifica condiciones económicas, habitacionales y sociales que afectan "
+            "la calidad de vida y la satisfacción de necesidades básicas."
+        ),
     }
 
-    return puntaje_global, nivel, dimensiones
+    candidatos_indices = [
+        ("Necesidad de Apoyo Social Inmediato", idx_apoyo_inmediato),
+        ("Riesgo de Pérdida de Autonomía", idx_perdida_autonomia),
+        ("Inseguridad Material", idx_inseguridad_material),
+    ]
+    validos_indices = [(nombre, pts) for nombre, pts in candidatos_indices if pts is not None]
+    validos_indices.sort(key=lambda x: x[1], reverse=True)
+
+    if validos_indices and validos_indices[0][1] > 0:
+        riesgo_predominante, pts_principal = validos_indices[0]
+        orientacion_sugerida = orientaciones_indices[riesgo_predominante]
+    else:
+        riesgo_predominante = "Sin riesgo social predominante"
+        pts_principal = 0.0
+        orientacion_sugerida = (
+            "Condiciones estables sin riesgo predominante detectado; mantener "
+            "vinculación comunitaria y monitoreo preventivo."
+        )
+
+    # Alertas específicas automáticas
+    alertas = []
+    if s_vive_solo == 100.0 and (s_visitas_norm or 0) >= 50.0:
+        alertas.append("Posible aislamiento o abandono social (vive solo/a con visitas escasas o nulas).")
+    if (d5_salud or 0) >= 60.0:
+        alertas.append("Riesgo sanitario elevado: requiere revisión médica o apoyo en tratamiento/ayudas técnicas.")
+    if (d6_vivienda or 0) >= 60.0:
+        alertas.append("Precariedad habitacional o riesgo eléctrico/sanitario en la vivienda.")
+    if (s_alim_freq or 0) >= 60.0 or (s_alim_car or 0) >= 60.0:
+        alertas.append("Inseguridad alimentaria detectada en frecuencia o calidad de alimentación.")
+
+    detalle_tecnico = {
+        "D1_Territorial": territorio_info,
+        "D2_Persona_Mayor": {
+            "edad": edad_num,
+            "riesgo_etario": s_edad_riesgo,
+        },
+        "D3_Salud": d5_salud,
+        "D4_Laboral": d_laboral,
+        "D5_Participacion_Comunitaria": d7_comunitaria,
+        "D6_Vivienda": d6_vivienda,
+        "D7_Social": d4_social,
+        "D8_Redes_Apoyo": d8_redes,
+        "D4_Social": d4_social,
+        "D5_Salud": d5_salud,
+        "D7_Comunitaria": d7_comunitaria,
+        "subindices": {
+            "apoyo_social_inmediato": idx_apoyo_inmediato,
+            "perdida_autonomia": idx_perdida_autonomia,
+            "inseguridad_material": idx_inseguridad_material,
+        },
+        "vulnerabilidad_principal": {
+            "dimension": riesgo_predominante,
+            "puntaje": pts_principal,
+            "accion_sugerida": orientacion_sugerida,
+            "ranking_indices": [
+                {"indice": nom, "puntaje": pts} for nom, pts in validos_indices
+            ],
+        },
+        "alertas_tecnicas": alertas,
+    }
+
+    return puntaje_global, nivel, detalle_tecnico
